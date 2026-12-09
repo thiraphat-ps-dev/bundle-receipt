@@ -1,0 +1,506 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src https://registry.npmjs.org; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data: blob:">
+<title>Bundle Receipt — what your package.json costs</title>
+<meta name="description" content="Paste a package.json and get a shop receipt for your dependencies: every package is a line item, its price is its install size.">
+<style>
+  :root {
+    --bg: #1d1b18;
+    --panel: #282521;
+    --line: #3b3732;
+    --text: #ece7de;
+    --muted: #a39c90;
+    --accent: #f2b84b;
+    --accent-ink: #231a05;
+    --paper: #fbf8ef;
+    --ink: #24211d;
+    --ink-dim: #77716a;
+    --danger: #ff8f7a;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font: 15px/1.5 var(--sans);
+    min-height: 100vh;
+  }
+  main {
+    max-width: 1080px;
+    margin: 0 auto;
+    padding: 40px 20px 64px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 40px;
+    align-items: start;
+  }
+  h1 { font: 700 28px/1.15 var(--mono); margin: 0 0 8px; letter-spacing: -0.02em; }
+  h1 span { color: var(--accent); }
+  .lede { color: var(--muted); margin: 0 0 24px; max-width: 52ch; }
+  label.field { display: block; font-weight: 600; margin-bottom: 6px; }
+  textarea {
+    width: 100%;
+    height: 320px;
+    resize: vertical;
+    background: var(--panel);
+    color: var(--text);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 12px;
+    font: 13px/1.5 var(--mono);
+    tab-size: 2;
+  }
+  textarea.drag { border-color: var(--accent); }
+  textarea::placeholder { color: var(--muted); }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 12px; }
+  .opts { gap: 20px; color: var(--muted); }
+  .opts label { display: inline-flex; gap: 6px; align-items: center; }
+  button, select {
+    font: 600 14px var(--sans);
+    border-radius: 8px;
+    border: 1px solid var(--line);
+    background: var(--panel);
+    color: var(--text);
+    padding: 9px 14px;
+    cursor: pointer;
+  }
+  select { padding: 6px 8px; font-weight: 400; }
+  button:hover { border-color: var(--muted); }
+  button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+  button.primary:hover { filter: brightness(1.07); }
+  button:disabled { opacity: 0.5; cursor: default; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  #status { min-height: 1.5em; margin-top: 12px; color: var(--muted); }
+  #status.error { color: var(--danger); }
+  .privacy { margin-top: 28px; padding-top: 16px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; max-width: 60ch; }
+
+  .out { position: sticky; top: 24px; }
+  .paper {
+    position: relative;
+    background: var(--paper);
+    color: var(--ink);
+    padding: 26px 22px;
+    font: clamp(11px, 3.1vw, 14px)/1.5 var(--mono);
+    width: calc(40ch + 44px);
+    margin: 8px auto;
+    filter: drop-shadow(0 12px 24px rgba(0, 0, 0, 0.45));
+  }
+  .paper::before, .paper::after {
+    content: "";
+    position: absolute;
+    left: 0; right: 0;
+    height: 8px;
+    background:
+      linear-gradient(135deg, var(--paper) 50%, transparent 50%),
+      linear-gradient(225deg, var(--paper) 50%, transparent 50%);
+    background-size: 12px 16px;
+  }
+  .paper::before { top: -8px; transform: scaleY(-1); }
+  .paper::after { bottom: -8px; }
+  .ln { white-space: pre; height: 1.5em; overflow: hidden; }
+  .ln.bold { font-weight: 700; }
+  .ln.dim { color: var(--ink-dim); }
+  .ln.big { font-size: 1.7em; font-weight: 700; text-align: center; height: 1.8em; line-height: 1.8; letter-spacing: 0.04em; }
+  .barcode { display: flex; justify-content: center; height: 46px; margin: 10px 0 6px; }
+  .barcode i { display: block; height: 100%; }
+  .barcode i.on { background: var(--ink); }
+  .placeholder { color: var(--ink-dim); text-align: center; white-space: normal; padding: 60px 0; }
+  .out .row { justify-content: center; margin-top: 20px; }
+
+  @media (max-width: 860px) {
+    main { grid-template-columns: minmax(0, 1fr); padding-top: 24px; gap: 28px; }
+    .out { position: static; }
+    .paper { max-width: 100%; padding-left: 12px; padding-right: 12px; width: calc(40ch + 24px); }
+    textarea { height: 220px; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <section aria-labelledby="title">
+    <h1 id="title">Bundle <span>Receipt</span></h1>
+    <p class="lede">Paste a <code>package.json</code> and get the bill. Every dependency is a line item; its price is what it weighs once installed.</p>
+
+    <label class="field" for="input">package.json</label>
+    <textarea id="input" spellcheck="false" autocomplete="off" placeholder='{ "dependencies": { "react": "^19.0.0" } }&#10;&#10;Paste here, or drop a package.json file.'></textarea>
+
+    <div class="row opts">
+      <label><input type="checkbox" id="dev" checked> Include devDependencies</label>
+      <label>Order
+        <select id="order">
+          <option value="listed">as listed</option>
+          <option value="heavy">heaviest first</option>
+        </select>
+      </label>
+    </div>
+
+    <div class="row">
+      <button class="primary" id="print" type="button">Print receipt</button>
+      <button id="sample" type="button">Try a sample</button>
+      <button id="open" type="button">Open file…</button>
+      <input type="file" id="file" accept=".json,application/json" hidden>
+    </div>
+    <div id="status" role="status" aria-live="polite"></div>
+
+    <p class="privacy">
+      Runs entirely in your browser. The only thing sent anywhere is each package name and version, to the public npm registry, to look up its size. Your file is not uploaded or stored.
+      Prices are the unpacked size of each direct dependency — what lands in <code>node_modules</code> for that package alone, not your shipped bundle and not its transitive dependencies.
+    </p>
+  </section>
+
+  <section class="out" aria-label="Receipt">
+    <div class="paper" id="paper">
+      <div class="placeholder">Your receipt prints here.</div>
+    </div>
+    <div class="row">
+      <button id="download" type="button" disabled>Download PNG</button>
+      <button id="copy" type="button" disabled hidden>Copy image</button>
+    </div>
+  </section>
+</main>
+
+<script>
+(() => {
+  'use strict';
+
+  const W = 40; // receipt width in characters
+  const REGISTRY = 'https://registry.npmjs.org/';
+  const MONO = 'ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace';
+  const PAPER = '#fbf8ef', INK = '#24211d', INK_DIM = '#77716a';
+  const NAME_RE = /^(@[a-z0-9~-][a-z0-9._~-]*\/)?[a-z0-9~-][a-z0-9._~-]*$/i;
+
+  const SAMPLE = {
+    name: 'my-storefront',
+    version: '2.4.0',
+    dependencies: {
+      next: '^15.1.0', react: '^19.0.0', 'react-dom': '^19.0.0',
+      '@tanstack/react-query': '^5.62.0', axios: '^1.7.9', zod: '^3.24.1',
+      'react-hook-form': '^7.54.0', lodash: '^4.17.21', 'date-fns': '^4.1.0', clsx: '^2.1.1'
+    },
+    devDependencies: {
+      typescript: '^5.7.2', eslint: '^9.17.0', prettier: '^3.4.2', vitest: '^2.1.8',
+      '@types/node': '^22.10.2', '@types/react': '^19.0.2', tailwindcss: '^3.4.17'
+    }
+  };
+
+  const $ = (id) => document.getElementById(id);
+  const input = $('input'), statusEl = $('status'), paper = $('paper');
+  const cache = new Map();
+  let run = 0;
+  let current = null; // { lines, filename }
+
+  // ---------- formatting ----------
+  function fmt(bytes) {
+    if (bytes < 1000) return bytes + ' B';
+    if (bytes < 1e6) return (bytes / 1e3).toFixed(1) + ' kB';
+    if (bytes < 1e9) return (bytes / 1e6).toFixed(bytes < 1e7 ? 2 : 1) + ' MB';
+    return (bytes / 1e9).toFixed(2) + ' GB';
+  }
+  function clip(s, max) { return s.length > max ? s.slice(0, Math.max(0, max - 1)) + '…' : s; }
+  function center(s) { s = clip(s, W); return ' '.repeat(Math.floor((W - s.length) / 2)) + s; }
+  function lr(l, r, dots) {
+    r = String(r);
+    l = clip(l, W - r.length - 1);
+    const gap = W - l.length - r.length;
+    const fill = dots && gap > 2 ? ' ' + '.'.repeat(gap - 2) + ' ' : ' '.repeat(gap);
+    return l + fill + r;
+  }
+  function hash(str) {
+    let h = 2166136261;
+    for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); }
+    return h >>> 0;
+  }
+  function bars(seed) {
+    let a = seed || 1;
+    const rnd = () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+    const out = [{ w: 1, on: true }, { w: 1, on: false }, { w: 1, on: true }, { w: 1, on: false }];
+    let total = 4, on = true;
+    while (total < 104) { const w = 1 + Math.floor(rnd() * 3); out.push({ w, on }); total += w; on = !on; }
+    if (on) out.push({ w: 1, on: true }); else out[out.length - 1].w += 1;
+    out.push({ w: 1, on: false }, { w: 1, on: true });
+    return out;
+  }
+
+  // ---------- package.json ----------
+  function parse(text) {
+    let json;
+    try { json = JSON.parse(text); } catch (e) { throw new Error('That is not valid JSON: ' + e.message); }
+    if (!json || typeof json !== 'object' || Array.isArray(json)) throw new Error('Expected a package.json object.');
+    const pick = (obj, dev) => obj && typeof obj === 'object'
+      ? Object.entries(obj).filter(([, v]) => typeof v === 'string').map(([name, spec]) => ({ name, spec, dev }))
+      : [];
+    return {
+      name: typeof json.name === 'string' && json.name ? json.name : 'untitled-project',
+      version: typeof json.version === 'string' ? json.version : '',
+      deps: pick(json.dependencies, false),
+      devDeps: pick(json.devDependencies, true)
+    };
+  }
+
+  async function lookup(name, spec) {
+    let pkg = name, s = spec.trim();
+    const alias = s.match(/^npm:(.+)@([^@]*)$/);
+    if (alias) { pkg = alias[1]; s = alias[2]; }
+    else if (/^(workspace:|file:|link:|portal:|catalog:|git|https?:|github:)/i.test(s) || s.includes('/')) return { note: 'local' };
+    if (!NAME_RE.test(pkg)) return { note: 'invalid' };
+
+    const tries = [];
+    const exact = s.match(/^[\^~>=<v\s]*(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)/);
+    if (exact) tries.push(exact[1]);
+    else if (/^[a-z][a-z0-9._-]*$/i.test(s) && s !== 'latest') tries.push(s);
+    tries.push('latest');
+
+    const key = pkg + '@' + tries[0];
+    if (cache.has(key)) return cache.get(key);
+    const p = (async () => {
+      for (const v of tries) {
+        const res = await fetch(REGISTRY + pkg.replace('/', '%2f') + '/' + encodeURIComponent(v));
+        if (res.status === 404) continue;
+        if (!res.ok) throw new Error('registry ' + res.status);
+        const doc = await res.json();
+        const size = doc && doc.dist && doc.dist.unpackedSize;
+        return { version: String(doc.version || v), size: Number.isFinite(size) ? size : null };
+      }
+      return { note: 'not found' };
+    })();
+    cache.set(key, p);
+    p.catch(() => cache.delete(key));
+    return p;
+  }
+
+  async function weigh(items, onProgress, id) {
+    let next = 0, done = 0;
+    const worker = async () => {
+      while (next < items.length && id === run) {
+        const it = items[next++];
+        try { Object.assign(it, await lookup(it.name, it.spec)); }
+        catch (e) { it.note = 'error'; }
+        onProgress(++done);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(8, items.length) }, worker));
+  }
+
+  // ---------- receipt model ----------
+  function build(pkg, items, order, source) {
+    const T = (s, cls) => ({ t: 'text', s, cls });
+    const rule = (ch) => T(ch.repeat(W));
+    const now = new Date();
+    const p2 = (n) => String(n).padStart(2, '0');
+    const date = `${now.getFullYear()}-${p2(now.getMonth() + 1)}-${p2(now.getDate())} ${p2(now.getHours())}:${p2(now.getMinutes())}`;
+    const seed = hash(source);
+    const no = '#' + seed.toString(16).toUpperCase().padStart(8, '0');
+
+    const sorted = (list) => order === 'heavy' ? [...list].sort((a, b) => (b.size ?? -1) - (a.size ?? -1)) : list;
+    const sum = (list) => list.reduce((n, it) => n + (it.size || 0), 0);
+    const price = (it) => it.size != null ? fmt(it.size) : 'N/A';
+    const label = (it) => it.name + (it.version ? '@' + it.version : '');
+
+    const deps = items.filter((it) => !it.dev), devs = items.filter((it) => it.dev);
+    const total = sum(items);
+    const unknown = items.filter((it) => it.size == null).length;
+    const top = items.reduce((m, it) => (it.size || 0) > (m ? m.size : 0) ? it : m, null);
+
+    const lines = [
+      { t: 'big', s: 'BUNDLE RECEIPT' },
+      T(center('node_modules supermarket'), 'dim'),
+      T(center('registry.npmjs.org'), 'dim'),
+      rule('-'),
+      T(clip('PROJECT: ' + pkg.name + (pkg.version ? '@' + pkg.version : ''), W)),
+      T(lr('DATE: ' + date, no)),
+      T('CASHIER: npm'),
+      rule('-')
+    ];
+    const section = (title, list) => {
+      if (!list.length) return;
+      lines.push(T(title, 'bold'));
+      for (const it of sorted(list)) lines.push(T(lr(label(it), price(it), true)));
+      lines.push(T(''));
+    };
+    section('DEPENDENCIES', deps);
+    section('DEV DEPENDENCIES', devs);
+    lines.pop();
+    lines.push(rule('='), T(lr('ITEMS', items.length)));
+    if (deps.length && devs.length) {
+      lines.push(T(lr('DEPENDENCIES', fmt(sum(deps)))), T(lr('DEV DEPENDENCIES', fmt(sum(devs)))));
+    }
+    if (unknown) lines.push(T(lr('NOT WEIGHED', unknown)));
+    lines.push(T(lr('TOTAL', fmt(total)), 'bold'), rule('-'));
+    if (top && total) lines.push(T(clip(`PRICIEST: ${top.name} (${Math.round(top.size / total * 100)}%)`, W)));
+    lines.push(
+      T(lr('PAID WITH', 'DISK SPACE')),
+      T(lr('CHANGE', '0 B')),
+      rule('-'),
+      T(center('* unpacked size, direct deps only.'), 'dim'),
+      T(center('transitive deps sold separately.'), 'dim'),
+      { t: 'barcode', seed },
+      T(center('THANK YOU FOR INSTALLING')),
+      T(center('NO REFUNDS ON node_modules'), 'dim')
+    );
+    return lines;
+  }
+
+  // ---------- render: DOM ----------
+  function renderDom(lines) {
+    paper.textContent = '';
+    for (const l of lines) {
+      const el = document.createElement('div');
+      if (l.t === 'barcode') {
+        el.className = 'barcode';
+        el.setAttribute('aria-hidden', 'true');
+        for (const b of bars(l.seed)) {
+          const i = document.createElement('i');
+          if (b.on) i.className = 'on';
+          i.style.width = b.w * 2 + 'px';
+          el.appendChild(i);
+        }
+      } else {
+        el.className = 'ln' + (l.t === 'big' ? ' big' : l.cls ? ' ' + l.cls : '');
+        el.textContent = l.s || ' ';
+      }
+      paper.appendChild(el);
+    }
+  }
+
+  // ---------- render: canvas (PNG export) ----------
+  function renderCanvas(lines) {
+    const scale = 2, fs = 15, lh = 22, pad = 26, tooth = 8, barH = 46;
+    const heightOf = (l) => l.t === 'big' ? lh * 2 : l.t === 'barcode' ? barH + 18 : lh;
+    const c = document.createElement('canvas');
+    const ctx = c.getContext('2d');
+    ctx.font = `${fs}px ${MONO}`;
+    const cw = ctx.measureText('0').width;
+    const width = Math.round(cw * W + pad * 2);
+    const height = lines.reduce((n, l) => n + heightOf(l), 0) + pad * 2 + tooth * 2;
+    c.width = width * scale; c.height = height * scale;
+    ctx.scale(scale, scale);
+
+    const n = Math.round(width / 12), tw = width / n;
+    ctx.fillStyle = PAPER;
+    ctx.beginPath();
+    ctx.moveTo(0, tooth);
+    for (let i = 0; i < n; i++) { ctx.lineTo((i + 0.5) * tw, 0); ctx.lineTo((i + 1) * tw, tooth); }
+    ctx.lineTo(width, height - tooth);
+    for (let i = n; i > 0; i--) { ctx.lineTo((i - 0.5) * tw, height); ctx.lineTo((i - 1) * tw, height - tooth); }
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.textBaseline = 'middle';
+    let y = tooth + pad;
+    for (const l of lines) {
+      const h = heightOf(l);
+      if (l.t === 'barcode') {
+        const list = bars(l.seed), unit = 2;
+        let x = (width - list.reduce((s, b) => s + b.w, 0) * unit) / 2;
+        ctx.fillStyle = INK;
+        for (const b of list) { if (b.on) ctx.fillRect(x, y + 10, b.w * unit, barH); x += b.w * unit; }
+      } else if (l.t === 'big') {
+        ctx.font = `700 ${fs * 1.7}px ${MONO}`;
+        ctx.textAlign = 'center';
+        ctx.fillStyle = INK;
+        ctx.fillText(l.s, width / 2, y + h / 2);
+      } else {
+        ctx.font = `${l.cls === 'bold' ? '700 ' : ''}${fs}px ${MONO}`;
+        ctx.textAlign = 'left';
+        ctx.fillStyle = l.cls === 'dim' ? INK_DIM : INK;
+        // one glyph per cell so columns line up even if a glyph falls back to another font
+        for (let i = 0; i < l.s.length; i++) {
+          if (l.s[i] !== ' ') ctx.fillText(l.s[i], pad + i * cw, y + h / 2);
+        }
+      }
+      y += h;
+    }
+    return c;
+  }
+  const toBlob = (canvas) => new Promise((res) => canvas.toBlob(res, 'image/png'));
+
+  // ---------- actions ----------
+  function setStatus(msg, error) {
+    statusEl.textContent = msg;
+    statusEl.classList.toggle('error', !!error);
+  }
+  function setExport(on) { $('download').disabled = !on; $('copy').disabled = !on; }
+
+  async function print() {
+    const id = ++run;
+    const text = input.value.trim();
+    if (!text) { setStatus('Paste a package.json first, or try the sample.', true); return; }
+    let pkg;
+    try { pkg = parse(text); } catch (e) { setStatus(e.message, true); return; }
+    const items = [...pkg.deps, ...($('dev').checked ? pkg.devDeps : [])].map((d) => ({ ...d }));
+    if (!items.length) {
+      setStatus(pkg.devDeps.length ? 'Only devDependencies found — tick “Include devDependencies”.' : 'No dependencies found in this package.json.', true);
+      return;
+    }
+    setExport(false);
+    setStatus(`Weighing 0 / ${items.length}…`);
+    await weigh(items, (n) => { if (id === run) setStatus(`Weighing ${n} / ${items.length}…`); }, id);
+    if (id !== run) return;
+
+    const failed = items.filter((it) => it.note === 'error').length;
+    if (failed === items.length) { setStatus('Could not reach the npm registry. Check your connection and try again.', true); return; }
+
+    const lines = build(pkg, items, $('order').value, text);
+    renderDom(lines);
+    current = { lines, filename: pkg.name.replace(/[^a-z0-9._-]+/gi, '-').replace(/^-+|-+$/g, '') || 'bundle' };
+    setExport(true);
+    const missing = items.filter((it) => it.size == null).length;
+    setStatus(missing
+      ? `Printed. ${missing} item${missing > 1 ? 's' : ''} could not be weighed (local, git or unpublished packages, or versions the registry has no size for) and show as N/A.`
+      : `Printed ${items.length} items.`);
+  }
+
+  function loadFile(file) {
+    if (!file) return;
+    file.text().then((t) => { input.value = t; print(); }, () => setStatus('Could not read that file.', true));
+  }
+
+  $('print').addEventListener('click', print);
+  $('sample').addEventListener('click', () => { input.value = JSON.stringify(SAMPLE, null, 2); print(); });
+  $('open').addEventListener('click', () => $('file').click());
+  $('file').addEventListener('change', (e) => { loadFile(e.target.files[0]); e.target.value = ''; });
+  $('dev').addEventListener('change', () => { if (current) print(); });
+  $('order').addEventListener('change', () => { if (current) print(); });
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) print(); });
+  input.addEventListener('dragover', (e) => { e.preventDefault(); input.classList.add('drag'); });
+  input.addEventListener('dragleave', () => input.classList.remove('drag'));
+  input.addEventListener('drop', (e) => {
+    input.classList.remove('drag');
+    const f = e.dataTransfer && e.dataTransfer.files[0];
+    if (f) { e.preventDefault(); loadFile(f); }
+  });
+
+  $('download').addEventListener('click', async () => {
+    if (!current) return;
+    const blob = await toBlob(renderCanvas(current.lines));
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = current.filename + '-receipt.png';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  });
+
+  if (navigator.clipboard && window.ClipboardItem) {
+    $('copy').hidden = false;
+    $('copy').addEventListener('click', async () => {
+      if (!current) return;
+      try {
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': toBlob(renderCanvas(current.lines)) })]);
+        setStatus('Receipt copied to the clipboard.');
+      } catch (e) {
+        setStatus('Could not copy the image — use Download PNG instead.', true);
+      }
+    });
+  }
+
+  // exposed for debugging in the console
+  window.bundleReceipt = { renderCanvas: () => current && renderCanvas(current.lines) };
+})();
+</script>
+</body>
+</html>
