@@ -2,6 +2,8 @@
 
 Paste a `package.json`, get the bill. Every dependency is a line item on a shop receipt, and its price is what it weighs once installed.
 
+**Live:** https://thiraphat-ps-dev.github.io/bundle-receipt/
+
 ## What it does
 
 - Reads `dependencies` and `devDependencies` from a pasted, dropped or opened `package.json`.
@@ -23,7 +25,7 @@ Versions are resolved simply: a range such as `^18.2.0` is priced at `18.2.0`, a
 
 ## Usage
 
-Download `index.html` and open it, or serve the folder with any static server. It has no dependencies and no build step.
+Open the live link above, or download `index.html` and open it directly. It has no dependencies and no build step.
 
 ## License
 
